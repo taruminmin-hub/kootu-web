@@ -2,19 +2,31 @@
 @tailwind components;
 @tailwind utilities;
 
+html, body, #root {
+  height: 100%;
+}
+
 body {
   margin: 0;
-  font-family: 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic', sans-serif;
+  font-family: 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic', 'Meiryo', sans-serif;
+  overscroll-behavior: none;
 }
 
-#root {
-  min-height: 100vh;
-}
-
-@keyframes slide-up {
-  from { opacity: 0; transform: translateX(-50%) translateY(20px); }
-  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
-}
-.animate-slide-up {
-  animation: slide-up 0.25s ease-out;
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1 rounded border border-gray-300 bg-white px-2 h-7 text-xs text-gray-700 whitespace-nowrap select-none
+      hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none;
+  }
+  .btn-on {
+    @apply border-blue-500 bg-blue-50 text-blue-700 hover:bg-blue-100;
+  }
+  .btn-primary {
+    @apply border-blue-600 bg-blue-600 text-white font-medium hover:bg-blue-700;
+  }
+  .field {
+    @apply rounded border border-gray-300 bg-white px-1.5 h-7 text-xs;
+  }
+  .sep {
+    @apply mx-1 h-5 w-px shrink-0 bg-gray-300;
+  }
 }

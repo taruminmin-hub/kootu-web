@@ -1,414 +1,225 @@
-import { useState, useEffect, useRef } from 'react';
-import { useStore } from '../store/useStore';
-import { generateStampText, getSymbolText, createStampImage } from '../utils/stampUtils';
-import type { StampFormat, FileNameNumberFormat, FileNameJoinFormat, StampColor, PageNumberFormat, PageNumberPosition } from '../types';
+import { useEffect, useState } from 'react';
+import { useStore } from '../store';
+import { createStampImage, stampText, symbolText } from '../lib/stamp';
+import type {
+  FileNameJoinFormat, FileNameNumberFormat, PageNumberFormat, PageNumberPosition, Settings, StampColor, StampFormat,
+} from '../types';
 
-interface Props {
-  onClose: () => void;
-}
-
-const STAMP_FORMATS: { value: StampFormat; label: string }[] = [
-  { value: 'full-cert', label: '甲第1号証 / 甲第1号証の2' },
-  { value: 'cert',      label: '甲1号証   / 甲1号証の2' },
-  { value: 'simple',    label: '甲1       / 甲1の2' },
+const STAMP_FORMATS: [StampFormat, string][] = [
+  ['full-cert', '甲第1号証 / 甲第1号証の2'],
+  ['cert', '甲1号証 / 甲1号証の2'],
+  ['simple', '甲1 / 甲1の2'],
 ];
-
-const FILENAME_NUMBER_FORMATS: { value: FileNameNumberFormat; label: string }[] = [
-  { value: 'zero-padded', label: '甲001 / 甲001-1' },
-  { value: 'simple-no',   label: '甲1 / 甲1の2' },
-  { value: 'simple-dash', label: '甲1 / 甲1-2' },
-  { value: 'full-cert',   label: '甲第1号証 / 甲第1号証の2' },
-  { value: 'cert',        label: '甲1号証 / 甲1号証の2' },
+const NUMBER_FORMATS: [FileNameNumberFormat, string][] = [
+  ['zero-padded', '甲001 / 甲001-1'],
+  ['simple-no', '甲1 / 甲1の2'],
+  ['simple-dash', '甲1 / 甲1-2'],
+  ['full-cert', '甲第1号証 / 甲第1号証の2'],
+  ['cert', '甲1号証 / 甲1号証の2'],
 ];
-
-const FILENAME_JOIN_FORMATS: { value: FileNameJoinFormat; label: string }[] = [
-  { value: 'space',      label: '甲001 書類名.pdf' },
-  { value: 'underscore', label: '甲001_書類名.pdf' },
-  { value: 'bracket',    label: '【甲001】書類名.pdf' },
-  { value: 'paren-full', label: '（甲001）書類名.pdf' },
-  { value: 'paren-half', label: '(甲001)書類名.pdf' },
-  { value: 'custom',     label: 'カスタム' },
+const JOIN_FORMATS: [FileNameJoinFormat, string][] = [
+  ['space', '甲001 書類名.pdf'],
+  ['underscore', '甲001_書類名.pdf'],
+  ['bracket', '【甲001】書類名.pdf'],
+  ['paren-full', '（甲001）書類名.pdf'],
+  ['paren-half', '(甲001)書類名.pdf'],
+  ['custom', 'カスタム'],
 ];
-
-const COLOR_OPTIONS: { value: StampColor; label: string; activeCls: string }[] = [
-  { value: 'red',   label: '赤', activeCls: 'bg-red-100 border-red-500 text-red-700' },
-  { value: 'blue',  label: '青', activeCls: 'bg-blue-100 border-blue-500 text-blue-700' },
-  { value: 'black', label: '黒', activeCls: 'bg-gray-100 border-gray-600 text-gray-700' },
+const PAGE_FORMATS: [PageNumberFormat, string][] = [
+  ['n', '1, 2, 3 …'],
+  ['n/total', '1/3, 2/3, 3/3 …'],
+  ['dash-n-dash', '- 1 -, - 2 -, - 3 - …'],
 ];
-
-type Tab = 'stamp' | 'filename' | 'pagenum' | 'other';
-
-const TABS: { key: Tab; label: string }[] = [
-  { key: 'stamp',    label: 'スタンプ' },
-  { key: 'filename', label: 'ファイル名' },
-  { key: 'pagenum',  label: 'ページ番号' },
-  { key: 'other',    label: 'その他' },
+const PAGE_POSITIONS: [PageNumberPosition, string][] = [
+  ['bottom-center', '下中央'],
+  ['bottom-right', '下右'],
+  ['bottom-left', '下左'],
 ];
+const COLORS: [StampColor, string][] = [['red', '赤'], ['blue', '青'], ['black', '黒']];
+const TABS = ['スタンプ', 'ファイル名', 'ページ番号', 'その他'] as const;
 
-function ColorPicker({ value, onChange }: { value: StampColor; onChange: (c: StampColor) => void }) {
+function Radios<T extends string>({ value, options, onChange }: {
+  value: T;
+  options: [T, string][];
+  onChange: (v: T) => void;
+}) {
   return (
-    <div className="flex gap-2">
-      {COLOR_OPTIONS.map((c) => (
-        <button key={c.value}
-          onClick={() => onChange(c.value)}
-          className={`px-3 py-1.5 rounded-full border-2 text-sm font-medium transition-all ${value === c.value ? c.activeCls : 'bg-white border-gray-300 text-gray-500'}`}
-        >{c.label}</button>
+    <div className="space-y-1">
+      {options.map(([v, label]) => (
+        <label key={v} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm ${
+          value === v ? 'border-blue-300 bg-blue-50' : 'border-transparent hover:bg-gray-50'
+        }`}>
+          <input type="radio" checked={value === v} onChange={() => onChange(v)} className="accent-blue-600" />
+          {label}
+        </label>
       ))}
     </div>
   );
 }
 
-export default function SettingsModal({ onClose }: Props) {
-  const { settings, updateSettings } = useStore();
-  const [tab, setTab] = useState<Tab>('stamp');
-  const previewRef = useRef<HTMLCanvasElement>(null);
-  const pageNumPreviewRef = useRef<HTMLCanvasElement>(null);
+function ColorButtons({ value, onChange }: { value: StampColor; onChange: (c: StampColor) => void }) {
+  return (
+    <div className="flex gap-2">
+      {COLORS.map(([c, label]) => (
+        <button key={c} onClick={() => onChange(c)} className={`btn h-8 px-4 text-sm ${value === c ? 'btn-on' : ''}`}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
-  // スタンププレビューを更新
+function Check({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: React.ReactNode }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-2 text-sm text-gray-700">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-4 w-4 accent-blue-600" />
+      <span>{children}</span>
+    </label>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <p className="mb-1.5 text-xs text-gray-500">{title}</p>
+      {children}
+    </div>
+  );
+}
+
+/** 実際に押されるスタンプと同じ画像を見せる */
+function StampPreview({ s }: { s: Settings }) {
+  const text = stampText(symbolText(s) || '甲', s.startNumber, null, s.stampFormat);
+  const [url, setUrl] = useState<{ src: string; w: number } | null>(null);
   useEffect(() => {
     let cancelled = false;
-    const sym = getSymbolText(settings.symbol, settings.customSymbol);
-    const text = generateStampText(sym, 1, null, settings.stampFormat);
-    createStampImage(text, settings.fontSize, settings.color, settings.whiteBackground, settings.border)
-      .then((bytes) => {
-        if (cancelled || !previewRef.current) return;
-        const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'image/png' });
-        const url = URL.createObjectURL(blob);
-        const img = new Image();
-        img.onload = () => {
-          if (cancelled || !previewRef.current) { URL.revokeObjectURL(url); return; }
-          const dw = Math.ceil(img.width / 3);
-          const dh = Math.ceil(img.height / 3);
-          previewRef.current.width = dw;
-          previewRef.current.height = dh;
-          const ctx = previewRef.current.getContext('2d')!;
-          ctx.drawImage(img, 0, 0, dw, dh);
-          URL.revokeObjectURL(url);
-        };
-        img.onerror = () => URL.revokeObjectURL(url);
-        img.src = url;
-      })
-      .catch(() => {/* ignore */});
-    return () => { cancelled = true; };
-  }, [settings.stampFormat, settings.fontSize, settings.color,
-      settings.whiteBackground, settings.border, settings.symbol, settings.customSymbol]);
-
-  useEffect(() => {
-    if (!settings.pageNumberEnabled) {
-      if (pageNumPreviewRef.current) {
-        const ctx = pageNumPreviewRef.current.getContext('2d');
-        ctx?.clearRect(0, 0, pageNumPreviewRef.current.width, pageNumPreviewRef.current.height);
-      }
-      return;
-    }
-    let cancelled = false;
-    const text = settings.pageNumberFormat === 'n/total' ? '1/3'
-      : settings.pageNumberFormat === 'dash-n-dash' ? '- 1 -' : '1';
-    createStampImage(text, settings.pageNumberFontSize, settings.pageNumberColor, false, false)
-      .then((bytes) => {
-        if (cancelled || !pageNumPreviewRef.current) return;
-        const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'image/png' });
-        const url = URL.createObjectURL(blob);
-        const img = new Image();
-        img.onload = () => {
-          if (cancelled || !pageNumPreviewRef.current) { URL.revokeObjectURL(url); return; }
-          const dw = Math.ceil(img.width / 3);
-          const dh = Math.ceil(img.height / 3);
-          pageNumPreviewRef.current.width = dw;
-          pageNumPreviewRef.current.height = dh;
-          const ctx = pageNumPreviewRef.current.getContext('2d')!;
-          ctx.drawImage(img, 0, 0, dw, dh);
-          URL.revokeObjectURL(url);
-        };
-        img.onerror = () => URL.revokeObjectURL(url);
-        img.src = url;
-      })
+    createStampImage(text, s.fontSize, s.color, s.whiteBackground, s.border)
+      .then((img) => { if (!cancelled) setUrl({ src: img.url, w: img.w }); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [settings.pageNumberEnabled, settings.pageNumberFormat, settings.pageNumberFontSize, settings.pageNumberColor]);
+  }, [text, s.fontSize, s.color, s.whiteBackground, s.border]);
+  return (
+    <div className="flex h-16 items-start justify-end rounded border border-gray-200 bg-[repeating-linear-gradient(#fff,#fff_9px,#e5e7eb_10px)] p-2">
+      {url && <img src={url.src} alt={text} style={{ width: url.w * (96 / 72) }} />}
+    </div>
+  );
+}
 
-  /** pt → mm 変換（表示用） */
-  const ptToMm = (pt: number) => (pt * 0.3528).toFixed(1);
+export default function SettingsModal({ onClose }: { onClose: () => void }) {
+  const s = useStore((st) => st.settings);
+  const set = useStore((st) => st.updateSettings);
+  const [tab, setTab] = useState<(typeof TABS)[number]>('スタンプ');
+  const mm = (pt: number) => (pt * 0.3528).toFixed(1);
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4"
-      role="dialog" aria-modal="true" aria-label="設定">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
-        {/* ヘッダー */}
-        <div className="flex items-center justify-between px-6 py-4 border-b shrink-0">
-          <h2 className="text-base font-bold text-gray-800">設定</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-700 text-xl w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100">✕</button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="設定"
+      onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+        <div className="flex shrink-0 items-center border-b px-5 py-3">
+          <h2 className="flex-1 text-base font-bold text-gray-800">設定</h2>
+          <button onClick={onClose} className="btn" aria-label="閉じる">✕</button>
         </div>
-
-        {/* タブナビゲーション */}
-        <div className="flex border-b shrink-0 px-2 overflow-x-auto" role="tablist">
+        <div className="flex shrink-0 border-b" role="tablist">
           {TABS.map((t) => (
-            <button
-              key={t.key}
-              role="tab"
-              aria-selected={tab === t.key}
-              onClick={() => setTab(t.key)}
-              className={`flex-1 px-3 py-2.5 text-xs font-medium transition-colors relative whitespace-nowrap ${
-                tab === t.key
-                  ? 'text-blue-600'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              {t.label}
-              {tab === t.key && (
-                <span className="absolute bottom-0 left-2 right-2 h-0.5 bg-blue-600 rounded-full" />
-              )}
+            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+              className={`flex-1 border-b-2 py-2 text-xs font-medium ${
+                tab === t ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'
+              }`}>
+              {t}
             </button>
           ))}
         </div>
 
-        {/* タブコンテンツ */}
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
-
-          {/* ── スタンプ タブ ── */}
-          {tab === 'stamp' && (
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {tab === 'スタンプ' && (
             <>
-              {/* 番号形式 */}
-              <div>
-                <p className="text-xs text-gray-500 mb-2">番号形式</p>
-                {STAMP_FORMATS.map((f) => (
-                  <label key={f.value} className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer mb-1 ${settings.stampFormat === f.value ? 'bg-blue-50 border border-blue-300' : 'hover:bg-gray-50'}`}>
-                    <input type="radio" name="stampFormat" value={f.value}
-                      checked={settings.stampFormat === f.value}
-                      onChange={() => updateSettings({ stampFormat: f.value as StampFormat })}
-                      className="accent-blue-600"
-                    />
-                    <span className="text-sm">{f.label}</span>
-                  </label>
-                ))}
-              </div>
-
-              {/* フォントサイズ */}
-              <div>
-                <p className="text-xs text-gray-500 mb-1">フォントサイズ: <strong>{settings.fontSize}pt</strong></p>
-                <input type="range" min={8} max={24} value={settings.fontSize}
-                  onChange={(e) => updateSettings({ fontSize: Number(e.target.value) })}
-                  className="w-full accent-blue-600"
-                />
-                <div className="flex justify-between text-xs text-gray-400 mt-0.5">
-                  <span>8</span><span>16</span><span>24</span>
+              <StampPreview s={s} />
+              <Section title="番号形式">
+                <Radios value={s.stampFormat} options={STAMP_FORMATS} onChange={(v) => set({ stampFormat: v })} />
+              </Section>
+              <Section title={`文字の大きさ: ${s.fontSize}pt`}>
+                <input type="range" min={8} max={36} value={s.fontSize} onChange={(e) => set({ fontSize: Number(e.target.value) })}
+                  className="w-full accent-blue-600" />
+              </Section>
+              <Section title="色">
+                <ColorButtons value={s.color} onChange={(c) => set({ color: c })} />
+              </Section>
+              <Section title="標準の位置（ページ右上からの余白・pt）">
+                <div className="flex gap-4 text-xs text-gray-500">
+                  {([['marginTop', '上から'], ['marginRight', '右から']] as const).map(([key, label]) => (
+                    <label key={key}>
+                      {label}
+                      <input type="number" min={0} max={400} value={s[key]}
+                        onChange={(e) => set({ [key]: Math.max(0, Number(e.target.value) || 0) })}
+                        className="field ml-1 w-16 text-center" />
+                      <span className="ml-1 text-gray-400">{mm(s[key])}mm</span>
+                    </label>
+                  ))}
                 </div>
-              </div>
-
-              {/* 色 */}
-              <div>
-                <p className="text-xs text-gray-500 mb-2">色</p>
-                <ColorPicker value={settings.color} onChange={(c) => updateSettings({ color: c })} />
-              </div>
-
-              {/* 位置 */}
-              <div>
-                <p className="text-xs text-gray-500 mb-2">位置（右上からの余白）</p>
-                <div className="flex gap-4">
-                  <div>
-                    <label className="text-xs text-gray-500">上からの距離</label>
-                    <input type="number" min={0} max={200} value={settings.marginTop}
-                      onChange={(e) => updateSettings({ marginTop: Number(e.target.value) })}
-                      className="block mt-1 border border-gray-300 rounded px-2 py-1 text-sm w-24 text-center"
-                    />
-                    <span className="text-[10px] text-gray-400">{ptToMm(settings.marginTop)} mm</span>
-                  </div>
-                  <div>
-                    <label className="text-xs text-gray-500">右からの距離</label>
-                    <input type="number" min={0} max={200} value={settings.marginRight}
-                      onChange={(e) => updateSettings({ marginRight: Number(e.target.value) })}
-                      className="block mt-1 border border-gray-300 rounded px-2 py-1 text-sm w-24 text-center"
-                    />
-                    <span className="text-[10px] text-gray-400">{ptToMm(settings.marginRight)} mm</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* オプション */}
+                <p className="mt-1 text-[11px] text-gray-400">ファイルごとの位置は、プレビュー上でスタンプをドラッグして調整できます。</p>
+              </Section>
               <div className="space-y-2">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={settings.whiteBackground}
-                    onChange={(e) => updateSettings({ whiteBackground: e.target.checked })}
-                    className="accent-blue-600 w-4 h-4"
-                  />
-                  <span className="text-sm text-gray-700">スタンプ背景を白にする（文字被り防止）</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={settings.border}
-                    onChange={(e) => updateSettings({ border: e.target.checked })}
-                    className="accent-blue-600 w-4 h-4"
-                  />
-                  <span className="text-sm text-gray-700">枠線を付ける</span>
-                </label>
-              </div>
-
-              {/* スタンププレビュー */}
-              <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-                <p className="text-xs text-gray-500 mb-2">スタンプ プレビュー</p>
-                <div className="bg-white border border-gray-200 rounded h-20 flex items-start justify-end p-2 relative overflow-hidden">
-                  <span className="text-xs text-gray-300 absolute inset-0 flex items-center justify-center">PDF</span>
-                  <canvas ref={previewRef} className="relative z-10" />
-                </div>
+                <Check checked={s.whiteBackground} onChange={(v) => set({ whiteBackground: v })}>
+                  スタンプの背景を白にする（文字との重なり防止）
+                </Check>
+                <Check checked={s.border} onChange={(v) => set({ border: v })}>枠線を付ける</Check>
               </div>
             </>
           )}
 
-          {/* ── ファイル名 タブ ── */}
-          {tab === 'filename' && (
+          {tab === 'ファイル名' && (
             <>
-              {/* 番号形式 */}
-              <div>
-                <p className="text-xs text-gray-500 mb-2">番号形式</p>
-                {FILENAME_NUMBER_FORMATS.map((f) => (
-                  <label key={f.value} className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer mb-1 ${settings.fileNameNumberFormat === f.value ? 'bg-blue-50 border border-blue-300' : 'hover:bg-gray-50'}`}>
-                    <input type="radio" name="fnNumberFormat" value={f.value}
-                      checked={settings.fileNameNumberFormat === f.value}
-                      onChange={() => updateSettings({ fileNameNumberFormat: f.value as FileNameNumberFormat })}
-                      className="accent-blue-600"
-                    />
-                    <span className="text-sm">{f.label}</span>
+              <Section title="番号の形式">
+                <Radios value={s.fileNameNumberFormat} options={NUMBER_FORMATS} onChange={(v) => set({ fileNameNumberFormat: v })} />
+              </Section>
+              <Section title="ファイル名の形式">
+                <Radios value={s.fileNameJoinFormat} options={JOIN_FORMATS} onChange={(v) => set({ fileNameJoinFormat: v })} />
+                {s.fileNameJoinFormat === 'custom' && (
+                  <label className="mt-2 block text-xs text-gray-400">
+                    {'{stamp}'} = 番号、{'{name}'} = ファイル名
+                    <input type="text" value={s.customFileNameFormat} onChange={(e) => set({ customFileNameFormat: e.target.value })}
+                      className="field mt-1 h-8 w-full text-sm" placeholder="{stamp} {name}.pdf" />
                   </label>
-                ))}
-              </div>
-
-              {/* ファイル名の形式 */}
-              <div>
-                <p className="text-xs text-gray-500 mb-2">ファイル名の形式</p>
-                {FILENAME_JOIN_FORMATS.map((f) => (
-                  <label key={f.value} className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer mb-1 ${settings.fileNameJoinFormat === f.value ? 'bg-blue-50 border border-blue-300' : 'hover:bg-gray-50'}`}>
-                    <input type="radio" name="fnJoinFormat" value={f.value}
-                      checked={settings.fileNameJoinFormat === f.value}
-                      onChange={() => updateSettings({ fileNameJoinFormat: f.value as FileNameJoinFormat })}
-                      className="accent-blue-600"
-                    />
-                    <span className="text-sm">{f.label}</span>
-                  </label>
-                ))}
-                {settings.fileNameJoinFormat === 'custom' && (
-                  <div className="mt-2">
-                    <p className="text-xs text-gray-400 mb-1">
-                      &#123;stamp&#125; = 番号、&#123;name&#125; = ファイル名
-                    </p>
-                    <input type="text"
-                      value={settings.customFileNameFormat}
-                      onChange={(e) => updateSettings({ customFileNameFormat: e.target.value })}
-                      className="border border-gray-300 rounded px-3 py-1.5 text-sm w-full"
-                      placeholder="{stamp} {name}.pdf"
-                    />
-                  </div>
                 )}
-              </div>
+              </Section>
             </>
           )}
 
-          {/* ── ページ番号 タブ ── */}
-          {tab === 'pagenum' && (
+          {tab === 'ページ番号' && (
             <>
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-medium text-gray-700">ページ番号を有効にする</p>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input type="checkbox" checked={settings.pageNumberEnabled}
-                    onChange={(e) => updateSettings({ pageNumberEnabled: e.target.checked })}
-                    className="sr-only peer"
-                  />
-                  <div className="w-9 h-5 bg-gray-200 peer-focus:ring-2 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600" />
-                </label>
-              </div>
-
-              <div className={`space-y-4 transition-opacity ${settings.pageNumberEnabled ? '' : 'opacity-40 pointer-events-none'}`}>
-                {/* 番号形式 */}
-                <div>
-                  <p className="text-xs text-gray-500 mb-2">番号形式</p>
-                  {([
-                    { value: 'n', label: '1, 2, 3 …' },
-                    { value: 'n/total', label: '1/3, 2/3, 3/3 …' },
-                    { value: 'dash-n-dash', label: '- 1 -, - 2 -, - 3 - …' },
-                  ] as { value: PageNumberFormat; label: string }[]).map((f) => (
-                    <label key={f.value} className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer mb-1 ${settings.pageNumberFormat === f.value ? 'bg-blue-50 border border-blue-300' : 'hover:bg-gray-50'}`}>
-                      <input type="radio" name="pageNumFormat" value={f.value}
-                        checked={settings.pageNumberFormat === f.value}
-                        onChange={() => updateSettings({ pageNumberFormat: f.value })}
-                        className="accent-blue-600"
-                      />
-                      <span className="text-sm">{f.label}</span>
-                    </label>
-                  ))}
-                </div>
-
-                {/* 位置 */}
-                <div>
-                  <p className="text-xs text-gray-500 mb-2">位置</p>
-                  {([
-                    { value: 'bottom-center', label: '下中央' },
-                    { value: 'bottom-right',  label: '下右' },
-                    { value: 'bottom-left',   label: '下左' },
-                  ] as { value: PageNumberPosition; label: string }[]).map((p) => (
-                    <label key={p.value} className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer mb-1 ${settings.pageNumberPosition === p.value ? 'bg-blue-50 border border-blue-300' : 'hover:bg-gray-50'}`}>
-                      <input type="radio" name="pageNumPos" value={p.value}
-                        checked={settings.pageNumberPosition === p.value}
-                        onChange={() => updateSettings({ pageNumberPosition: p.value })}
-                        className="accent-blue-600"
-                      />
-                      <span className="text-sm">{p.label}</span>
-                    </label>
-                  ))}
-                </div>
-
-                {/* フォントサイズ */}
-                <div>
-                  <p className="text-xs text-gray-500 mb-1">フォントサイズ: <strong>{settings.pageNumberFontSize}pt</strong></p>
-                  <input type="range" min={8} max={16} value={settings.pageNumberFontSize}
-                    onChange={(e) => updateSettings({ pageNumberFontSize: Number(e.target.value) })}
-                    className="w-full accent-blue-600"
-                  />
-                </div>
-
-                {/* 色 */}
-                <div>
-                  <p className="text-xs text-gray-500 mb-2">色</p>
-                  <ColorPicker value={settings.pageNumberColor} onChange={(c) => updateSettings({ pageNumberColor: c })} />
-                </div>
-
-                {/* ページ番号プレビュー */}
-                <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-                  <p className="text-xs text-gray-500 mb-2">ページ番号 プレビュー</p>
-                  <div className={`bg-white border border-gray-200 rounded h-20 relative overflow-hidden flex items-end ${
-                    settings.pageNumberPosition === 'bottom-right' ? 'justify-end' :
-                    settings.pageNumberPosition === 'bottom-left' ? 'justify-start' : 'justify-center'
-                  } p-2`}>
-                    <span className="text-xs text-gray-300 absolute inset-0 flex items-center justify-center">PDF</span>
-                    <canvas ref={pageNumPreviewRef} className="relative z-10" />
-                  </div>
-                </div>
+              <Check checked={s.pageNumberEnabled} onChange={(v) => set({ pageNumberEnabled: v })}>
+                出力するPDFの全ページにページ番号を付ける
+              </Check>
+              <div className={`space-y-4 ${s.pageNumberEnabled ? '' : 'pointer-events-none opacity-40'}`}>
+                <Section title="形式">
+                  <Radios value={s.pageNumberFormat} options={PAGE_FORMATS} onChange={(v) => set({ pageNumberFormat: v })} />
+                </Section>
+                <Section title="位置">
+                  <Radios value={s.pageNumberPosition} options={PAGE_POSITIONS} onChange={(v) => set({ pageNumberPosition: v })} />
+                </Section>
+                <Section title={`文字の大きさ: ${s.pageNumberFontSize}pt`}>
+                  <input type="range" min={8} max={16} value={s.pageNumberFontSize}
+                    onChange={(e) => set({ pageNumberFontSize: Number(e.target.value) })} className="w-full accent-blue-600" />
+                </Section>
+                <Section title="色">
+                  <ColorButtons value={s.pageNumberColor} onChange={(c) => set({ pageNumberColor: c })} />
+                </Section>
               </div>
             </>
           )}
 
-          {/* ── その他 タブ ── */}
-          {tab === 'other' && (
-            <>
-              <div>
-                <h3 className="text-sm font-bold text-gray-700 mb-3">処理設定</h3>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={settings.mergeBranches}
-                    onChange={(e) => updateSettings({ mergeBranches: e.target.checked })}
-                    className="accent-blue-600 w-4 h-4"
-                  />
-                  <span className="text-sm text-gray-700">枝番ファイルを結合して1ファイルにする</span>
-                </label>
-              </div>
-            </>
+          {tab === 'その他' && (
+            <div className="space-y-3">
+              <Check checked={s.mergeBranches} onChange={(v) => set({ mergeBranches: v })}>
+                枝番のファイルを結合して1つのPDFで出力する
+                <span className="block text-[11px] text-gray-400">一覧の「結合」ボタンで、証拠ごとに切り替えることもできます。</span>
+              </Check>
+              <Check checked={s.autoRotateLandscape} onChange={(v) => set({ autoRotateLandscape: v })}>
+                追加するとき、横向きのページを縦向きに回転する
+                <span className="block text-[11px] text-gray-400">これから追加するファイルに適用されます。追加後もプレビューで回転できます。</span>
+              </Check>
+            </div>
           )}
-        </div>
-
-        {/* フッター */}
-        <div className="px-6 py-4 border-t shrink-0">
-          <button
-            onClick={onClose}
-            className="w-full bg-blue-600 text-white rounded-lg py-2.5 text-sm font-medium hover:bg-blue-700"
-          >
-            閉じる
-          </button>
         </div>
       </div>
     </div>

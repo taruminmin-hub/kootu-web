@@ -1,73 +1,51 @@
-# React + TypeScript + Vite
+# 証拠番号付与（kootu-web）
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+PDF・画像に「甲第1号証」などの証拠番号スタンプを付けて出力するブラウザアプリです。
+ファイルはすべてブラウザの中だけで処理され、外部（サーバー・AI・CDN）には送信しません。
 
-Currently, two official plugins are available:
+## できること
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- PDF / JPEG / PNG / HEIC / WebP の追加（ドラッグ＆ドロップ可）、並び替え、枝番・枝番の結合
+- 大きなプレビューを見ながらの編集
+  - ページ全体表示／幅合わせ／拡大縮小（Ctrl+ホイール）、←→ やホイールでページ送り
+  - スタンプをドラッグしてファイルごとに位置調整
+  - テキスト・図形・蛍光ペン・墨消しの書き込み（出力まで移動・削除可能）
+  - ページの回転・削除
+- ファイルの切り分け：「一覧・切り分け」でページの間をクリックして切れ目を入れ、まとめて分割（別番号／枝番）。選んだページの抜き出しも可能
+- 出力名を確認して PDF を作成し、個別／ZIP／フォルダ（Chrome・Edge）に保存。スタンプ付きで印刷
+- すべての操作は元に戻せます（Ctrl+Z / Ctrl+Shift+Z）
 
-## React Compiler
+墨消しを入れたページは、出力時にページ全体を画像に置き換えます（黒塗りの下の文字データを残さないため）。
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## 開発
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+npm install
+npm run dev      # 開発サーバー
+npm run build    # 型チェック + 本番ビルド（dist/）
+npm run lint
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## 構成
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
 ```
+src/
+  App.tsx                 画面全体（ヘッダー・一覧・プレビュー）とファイル追加・印刷
+  store.ts                状態（ファイル一覧・設定・元に戻す履歴）と編集操作
+  types.ts                データ型
+  lib/
+    pdfjs.ts              PDF の読み込みと描画（PDF.js）、サムネイルのキャッシュ
+    importFiles.ts        ファイルの取り込み（画像→PDF 変換）
+    stamp.ts              証拠番号・ファイル名の決定、スタンプ画像の生成
+    annotations.ts        書き込みの座標計算
+    output.ts             出力 PDF の組み立て（pdf-lib）と保存・印刷
+  components/
+    FileList.tsx          左のファイル一覧
+    editor/               右のプレビュー・編集（1ページ表示／一覧・切り分け／書き込み）
+    SettingsModal.tsx     設定
+    OutputDialog.tsx      出力
+```
+
+設計の要点：並び替え・回転・削除・切り分けでは元の PDF を書き換えず、各ファイルが
+「元 PDF のどのページをどの向きで使うか」のリスト（`PageRef[]`）を持ちます。
+実際の PDF は出力時に一度だけ組み立てます。

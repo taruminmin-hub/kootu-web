@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# vite.config.ts が node_modules からコピーする PDF.js の補助ファイル
+public/pdfjs
