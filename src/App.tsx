@@ -1,17 +1,31 @@
-import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import Editor from './components/editor/Editor';
 import FileList from './components/FileList';
 import OutputDialog from './components/OutputDialog';
 import SettingsModal from './components/SettingsModal';
-import { importFiles, pickFiles } from './lib/importFiles';
+import { ACCEPT, importFiles } from './lib/importFiles';
 import { buildOutputs, mergeOutputs, openPrintTab, planOutputs } from './lib/output';
 import { pruneDocs } from './lib/pdfjs';
 import { numberEntries } from './lib/stamp';
 import { useStore } from './store';
+import { SYMBOLS } from './types';
 import type { StampFormat, SymbolType } from './types';
 
-const SYMBOLS: SymbolType[] = ['甲', '乙', '丙', '丁', '戊', '疎甲', '疎乙', '弁', '資料', '別紙'];
 const LIST_WIDTH_KEY = 'kootu-list-width';
+
+// 保存領域（localStorage）を使えないブラウザ設定でも動くようにする
+function loadListWidth(): number {
+  try {
+    return Number(localStorage.getItem(LIST_WIDTH_KEY)) || 320;
+  } catch {
+    return 320;
+  }
+}
+function saveListWidth(width: number) {
+  try {
+    localStorage.setItem(LIST_WIDTH_KEY, String(width));
+  } catch { /* 保存できなくても動作は続ける */ }
+}
 
 export default function App() {
   const entries = useStore((s) => s.entries);
@@ -26,9 +40,12 @@ export default function App() {
   const [notices, setNotices] = useState<string[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [listOpen, setListOpen] = useState(true);
-  const [listWidth, setListWidth] = useState(() => Number(localStorage.getItem(LIST_WIDTH_KEY)) || 320);
+  const [listWidth, setListWidth] = useState(loadListWidth);
   /** スマホ幅では一覧とプレビューを切り替えて表示する */
   const [mobilePane, setMobilePane] = useState<'list' | 'editor'>('list');
+  const fileInput = useRef<HTMLInputElement>(null);
+  /** 時間のかかる処理（取り込み・印刷）の待ち行列と、終わっていない処理の数 */
+  const jobs = useRef({ queue: Promise.resolve(), count: 0 });
 
   const numbers = useMemo(() => numberEntries(entries, settings), [entries, settings]);
   const plans = useMemo(() => planOutputs(entries, settings), [entries, settings]);
@@ -37,39 +54,55 @@ export default function App() {
   const symbolMissing = settings.symbol === 'custom' && !settings.customSymbol.trim();
   const notify = (...messages: string[]) => setNotices((n) => [...n, ...messages]);
 
-  const addFiles = async (files: File[]) => {
-    setBusy('ファイルを読み込んでいます…');
-    try {
-      const result = await importFiles(files, settings.autoRotateLandscape);
-      addEntries(result.entries);
-      if (result.errors.length) notify(...result.errors);
-    } finally {
-      setBusy(null);
-    }
+  /**
+   * 時間のかかる処理を、前の処理が終わってから実行する。全部終わるまで画面を「処理中」にする。
+   * （取り込みの途中でさらにファイルを追加されても、順番どおりに1つずつ処理するため）
+   */
+  const runBusy = (message: string, task: () => Promise<void>) => {
+    const j = jobs.current;
+    j.count++;
+    setBusy((current) => current ?? message);
+    j.queue = j.queue.then(async () => {
+      setBusy(message);
+      try {
+        await task();
+      } catch (e) {
+        notify(e instanceof Error && e.message ? e.message : '処理に失敗しました。');
+      } finally {
+        if (--j.count === 0) setBusy(null);
+      }
+    });
   };
 
-  const print = async (entryId?: string) => {
+  const addFiles = (files: File[]) =>
+    runBusy('ファイルを読み込んでいます…', async () => {
+      const result = await importFiles(files, useStore.getState().settings.autoRotateLandscape);
+      addEntries(result.entries);
+      if (result.errors.length) notify(...result.errors);
+    });
+
+  const print = (entryId?: string) => {
+    // ポップアップとして止められないよう、タブはクリックの直後に開く
     const tab = openPrintTab();
     if (!tab) {
       notify('ポップアップがブロックされました。ブラウザの設定で許可してください。');
       return;
     }
-    setBusy('印刷用のPDFを作成しています…');
-    try {
-      const targets = entryId ? plans.filter((p) => p.parts.some((part) => part.entry.id === entryId)) : plans;
-      const { files, warnings } = await buildOutputs(targets, settings);
-      if (!files.length) throw new Error(warnings[0]);
-      tab.show(files.length === 1 ? files[0].data : await mergeOutputs(files));
-      if (warnings.length) notify(...warnings);
-    } catch (e) {
-      tab.close();
-      notify(e instanceof Error && e.message ? e.message : '印刷用PDFの作成に失敗しました。');
-    } finally {
-      setBusy(null);
-    }
+    const targets = entryId ? plans.filter((p) => p.parts.some((part) => part.entry.id === entryId)) : plans;
+    runBusy('印刷用のPDFを作成しています…', async () => {
+      try {
+        const { files, warnings } = await buildOutputs(targets, settings);
+        if (!files.length) throw new Error(warnings[0]);
+        tab.show(files.length === 1 ? files[0].data : await mergeOutputs(files));
+        if (warnings.length) notify(...warnings);
+      } catch (e) {
+        tab.close();
+        notify(e instanceof Error && e.message ? e.message : '印刷用PDFの作成に失敗しました。');
+      }
+    });
   };
 
-  // 一覧から消えた元ファイルのメモリを解放する（読み込み中は触らない）
+  // 一覧から消えた元ファイルのメモリを解放する（取り込み・印刷の途中では触らない）
   useEffect(() => {
     if (!busy) pruneDocs(new Set(entries.map((e) => e.file)));
   }, [entries, busy]);
@@ -83,7 +116,10 @@ export default function App() {
   }, [entries.length]);
 
   const onKey = useEffectEvent((e: KeyboardEvent) => {
-    if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).closest('input, textarea')) return;
+    // ダイアログや「処理中」の表示の裏で、一覧が書き換わらないようにする
+    if (dialog || busy) return;
+    // 文字の入力欄では、ブラウザ本来の「元に戻す」に任せる（スライダーには無いので、こちらで受ける）
+    if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).closest('input:not([type="range"]), textarea')) return;
     const key = e.key.toLowerCase();
     if (key === 'z' || key === 'y') {
       e.preventDefault();
@@ -93,7 +129,7 @@ export default function App() {
   const onDrop = useEffectEvent((e: DragEvent) => {
     e.preventDefault();
     setDragOver(false);
-    if (e.dataTransfer?.files.length) void addFiles(Array.from(e.dataTransfer.files));
+    if (e.dataTransfer?.files.length) addFiles(Array.from(e.dataTransfer.files));
   });
   useEffect(() => {
     const key = (e: KeyboardEvent) => onKey(e);
@@ -126,17 +162,30 @@ export default function App() {
       width = Math.min(640, Math.max(220, from.width + ev.clientX - from.x));
       setListWidth(width);
     };
-    const up = () => {
-      el.removeEventListener('pointermove', move);
-      el.removeEventListener('pointerup', up);
-      localStorage.setItem(LIST_WIDTH_KEY, String(width));
-    };
     el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', up);
+    // ボタンを離したときも、操作が中断されたときも、ここで終わる
+    el.addEventListener('lostpointercapture', () => {
+      el.removeEventListener('pointermove', move);
+      saveListWidth(width);
+    }, { once: true });
   };
+
+  const openPicker = () => fileInput.current?.click();
 
   return (
     <div className="flex h-full flex-col bg-gray-100 text-gray-800">
+      <input
+        ref={fileInput}
+        type="file"
+        accept={ACCEPT}
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = ''; // 同じファイルをもう一度選べるようにする
+          if (files.length) addFiles(files);
+        }}
+      />
       {/* ── ヘッダー ── */}
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-gray-200 bg-white px-3 py-1.5">
         <button onClick={() => setListOpen(!listOpen)} className="btn max-md:hidden" title="ファイル一覧を表示／隠す（プレビューを広く使う）"
@@ -174,7 +223,7 @@ export default function App() {
         <button onClick={redo} disabled={!canRedo} className="btn" title="やり直す（Ctrl+Shift+Z）">↷</button>
 
         <div className="ml-auto flex items-center gap-2">
-          <button onClick={() => pickFiles(addFiles)} className="btn h-8 px-3">＋ ファイル追加</button>
+          <button onClick={openPicker} className="btn h-8 px-3">＋ ファイル追加</button>
           <button onClick={() => print()} disabled={!entries.length || symbolMissing} className="btn h-8 px-3 max-md:hidden"
             title="スタンプを付けた全ファイルを1つにまとめて開きます">
             まとめて印刷
@@ -188,11 +237,11 @@ export default function App() {
 
       {entries.length === 0 ? (
         <main className="flex min-h-0 flex-1 p-6">
-          <button onClick={() => pickFiles(addFiles)}
+          <button onClick={openPicker}
             className="flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-gray-300 bg-white text-gray-500 hover:border-blue-400 hover:bg-blue-50">
             <span className="text-5xl text-gray-300">⬆</span>
             <span className="text-base font-medium">PDF・画像をここにドラッグ＆ドロップ</span>
-            <span className="text-sm">またはクリックして選択（PDF / JPEG / PNG / HEIC）</span>
+            <span className="text-sm">またはクリックして選択（PDF / JPEG / PNG / HEIC / WebP）</span>
             <span className="mt-3 text-xs text-gray-400">ファイルはこのブラウザの中だけで処理され、外部には送信されません。</span>
           </button>
         </main>
@@ -229,6 +278,7 @@ export default function App() {
                 entry={selected}
                 label={numbers.get(selected.id)!.label}
                 outputName={plans.find((p) => p.parts.some((part) => part.entry.id === selected.id))?.name ?? ''}
+                active={!dialog && !busy}
                 onBack={() => setMobilePane('list')}
                 onPrev={selectedIndex > 0 ? () => select(entries[selectedIndex - 1].id) : undefined}
                 onNext={selectedIndex < entries.length - 1 ? () => select(entries[selectedIndex + 1].id) : undefined}

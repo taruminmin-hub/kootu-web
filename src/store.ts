@@ -1,4 +1,8 @@
 import { create } from 'zustand';
+import {
+  FILE_NAME_JOIN_FORMATS, FILE_NAME_NUMBER_FORMATS, PAGE_NUMBER_FORMATS, PAGE_NUMBER_POSITIONS,
+  STAMP_COLORS, STAMP_FORMATS, SYMBOLS,
+} from './types';
 import type { Annotation, FileEntry, Rotation, Settings } from './types';
 import { rotateAnnotation } from './lib/annotations';
 import { pageSize } from './lib/pdfjs';
@@ -6,7 +10,7 @@ import { displayName } from './lib/stamp';
 
 const SETTINGS_KEY = 'kootu-settings';
 
-export const defaultSettings: Settings = {
+const defaultSettings: Settings = {
   symbol: '甲',
   customSymbol: '',
   startNumber: 1,
@@ -29,13 +33,27 @@ export const defaultSettings: Settings = {
   autoRotateLandscape: false,
 };
 
+/** 選択肢のある設定の、とりうる値 */
+const CHOICES: { [K in keyof Settings]?: readonly Settings[K][] } = {
+  symbol: [...SYMBOLS, 'custom'],
+  stampFormat: STAMP_FORMATS,
+  color: STAMP_COLORS,
+  pageNumberFormat: PAGE_NUMBER_FORMATS,
+  pageNumberPosition: PAGE_NUMBER_POSITIONS,
+  pageNumberColor: STAMP_COLORS,
+  fileNameNumberFormat: FILE_NAME_NUMBER_FORMATS,
+  fileNameJoinFormat: FILE_NAME_JOIN_FORMATS,
+};
+
 function loadSettings(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
     const merged = { ...defaultSettings } as Record<string, unknown>;
-    // 既知のキーで、型が合うものだけを引き継ぐ
-    for (const key of Object.keys(defaultSettings)) {
-      if (typeof saved[key] === typeof merged[key]) merged[key] = saved[key];
+    // 既知のキーで、型と値が合うものだけを引き継ぐ（古い版の設定が残っていても壊れないように）
+    for (const key of Object.keys(defaultSettings) as (keyof Settings)[]) {
+      const value: unknown = saved[key];
+      const choices: readonly unknown[] | undefined = CHOICES[key];
+      if (typeof value === typeof merged[key] && (!choices || choices.includes(value))) merged[key] = value;
     }
     return merged as unknown as Settings;
   } catch {

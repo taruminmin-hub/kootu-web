@@ -33,14 +33,19 @@ export function fileNameNumber(sym: string, main: number, branch: number | null,
 }
 
 export function buildFileName(number: string, name: string, format: FileNameJoinFormat, custom: string): string {
+  // 名前に「.pdf」まで入力されていても、拡張子が二重にならないようにする
+  const body = name.replace(/\.pdf$/i, '');
   const raw = (() => {
     switch (format) {
-      case 'space':      return `${number} ${name}`;
-      case 'underscore': return `${number}_${name}`;
-      case 'bracket':    return `【${number}】${name}`;
-      case 'paren-full': return `（${number}）${name}`;
-      case 'paren-half': return `(${number})${name}`;
-      case 'custom':     return custom.replace('{stamp}', number).replace('{name}', name).replace(/\.pdf$/i, '');
+      case 'space':      return `${number} ${body}`;
+      case 'underscore': return `${number}_${body}`;
+      case 'bracket':    return `【${number}】${body}`;
+      case 'paren-full': return `（${number}）${body}`;
+      case 'paren-half': return `(${number})${body}`;
+      case 'custom':
+        // 置換は関数で行う（名前に含まれる「$&」などを、置換用の特殊な記号として扱わせない）
+        return (custom.replace(/\.pdf$/i, '').trim() || '{stamp} {name}')
+          .replace(/\{(stamp|name)\}/g, (_, key) => (key === 'stamp' ? number : body));
     }
   })();
   // ファイル名に使えない文字を除去
@@ -85,11 +90,10 @@ export function numberEntries(entries: FileEntry[], settings: Settings): Map<str
 // ─── 文字画像（スタンプ・ページ番号・テキスト注釈） ─────────────
 
 const COLOR_HEX: Record<StampColor, string> = { red: '#CC0000', blue: '#0055CC', black: '#000000' };
-export const colorHex = (c: StampColor) => COLOR_HEX[c];
 
 /** 高解像度で描いて PDF には 1/SCALE で埋め込む */
 const SCALE = 4;
-export const STAMP_FONT = '"Noto Serif JP", serif';
+const STAMP_FONT = '"Noto Serif JP", serif';
 export const TEXT_FONT = '"Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans JP", sans-serif';
 /** テキスト注釈のベースライン位置と行送り（フォントサイズ比）。画面表示と出力で共通 */
 export const TEXT_ASCENT = 0.88;

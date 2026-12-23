@@ -60,6 +60,10 @@ export async function importFiles(
       }
       const file = isPdf(raw) ? raw : await imageToPdf(raw);
       const sizes = await loadPageSizes(file);
+      if (!sizes.length) {
+        errors.push(`「${raw.name}」にはページがありません`);
+        continue;
+      }
       entries.push({
         id: uid(),
         file,
@@ -75,16 +79,4 @@ export async function importFiles(
     }
   }
   return { entries, errors };
-}
-
-/** ファイル選択ダイアログを開く */
-export function pickFiles(onPick: (files: File[]) => void): void {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = ACCEPT;
-  input.multiple = true;
-  input.onchange = () => {
-    if (input.files?.length) onPick(Array.from(input.files));
-  };
-  input.click();
 }

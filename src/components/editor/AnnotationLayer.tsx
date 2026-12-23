@@ -12,7 +12,7 @@ export interface DrawStyle {
   fontSize: number;
 }
 
-export const HIGHLIGHT_COLOR = '#ffe600';
+const HIGHLIGHT_COLOR = '#ffe600';
 
 const isBoxTool = (t: Tool) => t === 'rect' || t === 'ellipse' || t === 'highlight' || t === 'redaction';
 
@@ -22,7 +22,7 @@ const pairs = (pts: number[]) => {
   return s;
 };
 
-/** 書き込み1つの見た目。出力（lib/output.ts の drawAnnotation）と揃えること */
+/** 書き込み1つの見た目。出力（lib/output.ts の drawAnnotation・paintAnnotation）と揃えること */
 function Shape({ a }: { a: Annotation }) {
   switch (a.type) {
     case 'rect':
@@ -207,6 +207,7 @@ export default function AnnotationLayer({
                 setMove(null);
                 if (Math.hypot(moving.dx, moving.dy) > 0.5) onUpdate(translateAnnotation(a, moving.dx, moving.dy));
               }}
+              onPointerCancel={() => setMove(null)}
             >
               <Shape a={a} />
               <Hit a={a} width={10 * px} />
@@ -256,7 +257,8 @@ export default function AnnotationLayer({
           onBlur={(e) => commitText(e.target.value)}
           onKeyDown={(e) => {
             e.stopPropagation();
-            if (e.nativeEvent.isComposing) return; // 日本語変換の確定 Enter では閉じない
+            // 日本語変換の確定 Enter では閉じない（Safari は確定の Enter が isComposing=false・keyCode 229 で届く）
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur(); }
             if (e.key === 'Escape') { e.currentTarget.value = ''; e.currentTarget.blur(); }
           }}

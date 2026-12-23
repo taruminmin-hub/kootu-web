@@ -91,6 +91,10 @@ function StampOverlay({ entry, label, scale, draggable }: {
         if (drag) useStore.getState().updateEntry(entry.id, { stampPosition: drag });
         setDrag(null);
       }}
+      onPointerCancel={() => {
+        start.current = null;
+        setDrag(null);
+      }}
     />
   );
 }

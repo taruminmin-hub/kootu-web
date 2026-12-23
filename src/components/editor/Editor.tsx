@@ -32,6 +32,8 @@ interface Props {
   label: string;
   /** 出力されるファイル名 */
   outputName: string;
+  /** false の間はキーボード操作を受け付けない（ダイアログの表示中など） */
+  active: boolean;
   onBack: () => void;
   onPrev?: () => void;
   onNext?: () => void;
@@ -39,7 +41,7 @@ interface Props {
 }
 
 /** 選択中のファイルを大きく表示して編集する画面 */
-export default function Editor({ entry, label, outputName, onBack, onPrev, onNext, onPrint }: Props) {
+export default function Editor({ entry, label, outputName, active, onBack, onPrev, onNext, onPrint }: Props) {
   const store = useStore.getState();
   const { pages } = entry;
 
@@ -85,6 +87,7 @@ export default function Editor({ entry, label, outputName, onBack, onPrev, onNex
   useEffect(() => {
     const el = viewportRef.current;
     if (el) el.scrollTop = landAtBottom.current ? el.scrollHeight : 0;
+    landAtBottom.current = false;
   }, [page.id]);
 
   const stripRef = useRef<HTMLDivElement>(null);
@@ -154,7 +157,7 @@ export default function Editor({ entry, label, outputName, onBack, onPrev, onNex
 
   // ── キーボード ──
   const onKey = useEffectEvent((e: KeyboardEvent) => {
-    if ((e.target as HTMLElement).closest('input, textarea, select')) return;
+    if (!active || (e.target as HTMLElement).closest('input, textarea, select')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) {
       if (e.key === 'a' && view === 'grid' && !e.altKey) {
         e.preventDefault();
@@ -390,7 +393,11 @@ export default function Editor({ entry, label, outputName, onBack, onPrev, onNex
               ))}
             </div>
           )}
-          <div ref={viewportRef} className="flex min-w-0 flex-1 overflow-auto bg-gray-300 p-3">
+          {/* 幅合わせでは縦スクロールバーを出したままにする（出たり消えたりすると幅が変わり、表示が振動する） */}
+          <div
+            ref={viewportRef}
+            className={`flex min-w-0 flex-1 overflow-auto bg-gray-300 p-3 ${zoom === 'width' ? 'overflow-y-scroll' : ''}`}
+          >
             {box.w > 0 && (
               <PageView
                 entry={entry}
