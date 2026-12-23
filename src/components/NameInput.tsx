@@ -25,6 +25,8 @@ export default function NameInput({ entry, className = '' }: { entry: FileEntry;
       onFocus={(e) => { cancelled.current = false; e.target.select(); }}
       onBlur={commit}
       onKeyDown={(e) => {
+        // 日本語変換の確定 Enter では閉じない（Safari は確定の Enter が isComposing=false・keyCode 229 で届く）
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter') e.currentTarget.blur();
         if (e.key === 'Escape') { cancelled.current = true; e.currentTarget.blur(); }
       }}

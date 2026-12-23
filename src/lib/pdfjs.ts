@@ -15,7 +15,7 @@ const docs = new Map<File, Promise<PDFDocumentProxy>>();
 const sizes = new WeakMap<File, PageSize[]>();
 const thumbs = new Map<File, Map<string, Promise<string>>>();
 
-export function getDoc(file: File): Promise<PDFDocumentProxy> {
+function getDoc(file: File): Promise<PDFDocumentProxy> {
   let doc = docs.get(file);
   if (!doc) {
     doc = file.arrayBuffer().then((data) => pdfjs.getDocument({
@@ -51,10 +51,10 @@ export function pageSize(file: File, page: PageRef): PageSize {
 
 /** 使われなくなった元ファイルのドキュメントとサムネイルを解放する */
 export function pruneDocs(live: Set<File>): void {
-  for (const [file, doc] of docs) {
+  for (const file of new Set([...docs.keys(), ...thumbs.keys()])) {
     if (live.has(file)) continue;
+    docs.get(file)?.then((d) => d.destroy()).catch(() => {});
     docs.delete(file);
-    doc.then((d) => d.destroy()).catch(() => {});
     thumbs.get(file)?.forEach((p) => p.then(URL.revokeObjectURL).catch(() => {}));
     thumbs.delete(file);
   }
@@ -103,15 +103,20 @@ export function getThumb(file: File, page: PageRef): Promise<string> {
   const key = `${page.src}:${page.rot}`;
   let thumb = cache.get(key);
   if (!thumb) {
+    // 順番を待っている間に元ファイルが一覧から消えたら、描かずにやめる
+    const check = () => {
+      if (thumbs.get(file) !== cache) throw new Error('pruned');
+    };
+    const render = async () => {
+      check();
+      const canvas = await renderPage(file, page, THUMB_WIDTH / pageSize(file, page).w).promise;
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+      check();
+      if (!blob) throw new Error('thumb');
+      return URL.createObjectURL(blob);
+    };
     thumb = new Promise<string>((resolve, reject) => {
-      thumbQueue.push(async () => {
-        try {
-          const canvas = await renderPage(file, page, THUMB_WIDTH / pageSize(file, page).w).promise;
-          canvas.toBlob((b) => (b ? resolve(URL.createObjectURL(b)) : reject(new Error('thumb'))), 'image/jpeg', 0.8);
-        } catch (e) {
-          reject(e);
-        }
-      });
+      thumbQueue.push(() => render().then(resolve, reject));
       void drainThumbQueue();
     });
     cache.set(key, thumb);

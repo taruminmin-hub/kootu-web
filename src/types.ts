@@ -1,31 +1,39 @@
-export type SymbolType =
-  | '甲' | '乙' | '丙' | '丁' | '戊'
-  | '疎甲' | '疎乙' | '弁' | '資料' | '別紙'
-  | 'custom';
+// 選択肢のある設定は、値の一覧（保存された設定の検証にも使う）から型を作る
+
+export const SYMBOLS = ['甲', '乙', '丙', '丁', '戊', '疎甲', '疎乙', '弁', '資料', '別紙'] as const;
+export type SymbolType = (typeof SYMBOLS)[number] | 'custom';
 
 /** スタンプの番号形式: 甲第1号証 / 甲1号証 / 甲1 */
-export type StampFormat = 'full-cert' | 'cert' | 'simple';
+export const STAMP_FORMATS = ['full-cert', 'cert', 'simple'] as const;
+export type StampFormat = (typeof STAMP_FORMATS)[number];
 
 /** 出力ファイル名の番号部分の形式 */
-export type FileNameNumberFormat =
-  | 'zero-padded'   // 甲001 / 甲001-1
-  | 'simple-no'     // 甲1   / 甲1の2
-  | 'simple-dash'   // 甲1   / 甲1-2
-  | 'full-cert'     // 甲第1号証 / 甲第1号証の2
-  | 'cert';         // 甲1号証   / 甲1号証の2
+export const FILE_NAME_NUMBER_FORMATS = [
+  'zero-padded',   // 甲001 / 甲001-1
+  'simple-no',     // 甲1   / 甲1の2
+  'simple-dash',   // 甲1   / 甲1-2
+  'full-cert',     // 甲第1号証 / 甲第1号証の2
+  'cert',          // 甲1号証   / 甲1号証の2
+] as const;
+export type FileNameNumberFormat = (typeof FILE_NAME_NUMBER_FORMATS)[number];
 
 /** ファイル名の組み立て形式 */
-export type FileNameJoinFormat =
-  | 'space'        // 甲001 書類名.pdf
-  | 'underscore'   // 甲001_書類名.pdf
-  | 'bracket'      // 【甲001】書類名.pdf
-  | 'paren-full'   // （甲001）書類名.pdf
-  | 'paren-half'   // (甲001)書類名.pdf
-  | 'custom';
+export const FILE_NAME_JOIN_FORMATS = [
+  'space',        // 甲001 書類名.pdf
+  'underscore',   // 甲001_書類名.pdf
+  'bracket',      // 【甲001】書類名.pdf
+  'paren-full',   // （甲001）書類名.pdf
+  'paren-half',   // (甲001)書類名.pdf
+  'custom',
+] as const;
+export type FileNameJoinFormat = (typeof FILE_NAME_JOIN_FORMATS)[number];
 
-export type StampColor = 'red' | 'blue' | 'black';
-export type PageNumberFormat = 'n' | 'n/total' | 'dash-n-dash';
-export type PageNumberPosition = 'bottom-center' | 'bottom-right' | 'bottom-left';
+export const STAMP_COLORS = ['red', 'blue', 'black'] as const;
+export type StampColor = (typeof STAMP_COLORS)[number];
+export const PAGE_NUMBER_FORMATS = ['n', 'n/total', 'dash-n-dash'] as const;
+export type PageNumberFormat = (typeof PAGE_NUMBER_FORMATS)[number];
+export const PAGE_NUMBER_POSITIONS = ['bottom-center', 'bottom-right', 'bottom-left'] as const;
+export type PageNumberPosition = (typeof PAGE_NUMBER_POSITIONS)[number];
 export type Rotation = 0 | 90 | 180 | 270;
 
 /** スタンプ位置（ページ右上からの余白、pt） */

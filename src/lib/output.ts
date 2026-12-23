@@ -1,10 +1,13 @@
-import { BlendMode, LineCapStyle, PDFDocument, degrees, rgb } from 'pdf-lib';
+import {
+  BlendMode, LineCapStyle, LineJoinStyle, PDFDocument, degrees, popGraphicsState, pushGraphicsState, rgb, setLineJoin,
+} from 'pdf-lib';
 import type { PDFImage, PDFPage } from 'pdf-lib';
 import JSZip from 'jszip';
 import type { Annotation, FileEntry, PageRef, Settings, StampPosition } from '../types';
 import { arrowHead } from './annotations';
 import { pageSize, renderPage } from './pdfjs';
 import {
+  TEXT_ASCENT, TEXT_FONT, TEXT_LINE,
   buildFileName, createStampImage, createTextImage, displayName, fileNameNumber, numberEntries, symbolText,
 } from './stamp';
 
@@ -93,6 +96,7 @@ function svgPath(f: Frame, pts: number[], close = false): string {
   return close ? `${d}Z` : d;
 }
 
+/** 書き込み1つを PDF に描く。見た目は画面（AnnotationLayer の Shape）と揃えること */
 async function drawAnnotation(doc: PDFDocument, page: PDFPage, a: Annotation) {
   const f = frameOf(page);
   const color = hex(a.color);
@@ -118,9 +122,12 @@ async function drawAnnotation(doc: PDFDocument, page: PDFPage, a: Annotation) {
     }
     case 'line':
     case 'freehand':
+      // drawSvgPath では線の角の形を指定できないので、先に丸くしておく
+      page.pushOperators(pushGraphicsState(), setLineJoin(LineJoinStyle.Round));
       page.drawSvgPath(svgPath(f, a.points!), {
         x: 0, y: 0, borderColor: color, borderWidth: a.lineWidth, borderLineCap: LineCapStyle.Round,
       });
+      page.pushOperators(popGraphicsState());
       break;
     case 'arrow': {
       const head = arrowHead(a.points!, a.lineWidth);
@@ -139,35 +146,99 @@ async function drawAnnotation(doc: PDFDocument, page: PDFPage, a: Annotation) {
   }
 }
 
+/**
+ * 書き込み1つを canvas に描く（画像にするページへの焼き込み用）。ctx は pt 単位に合わせておくこと。
+ * 見た目は画面（AnnotationLayer の Shape）・drawAnnotation と揃えること
+ */
+function paintAnnotation(ctx: CanvasRenderingContext2D, a: Annotation) {
+  const trace = (pts: number[]) => {
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i += 2) ctx[i ? 'lineTo' : 'moveTo'](pts[i], pts[i + 1]);
+  };
+  ctx.save();
+  ctx.strokeStyle = a.color;
+  ctx.fillStyle = a.color;
+  ctx.lineWidth = a.lineWidth;
+  switch (a.type) {
+    case 'redaction':
+      ctx.fillStyle = '#000';
+      ctx.fillRect(a.x, a.y, a.w, a.h);
+      break;
+    case 'highlight':
+      ctx.globalAlpha = 0.5;
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillRect(a.x, a.y, a.w, a.h);
+      break;
+    case 'rect':
+    case 'ellipse':
+      ctx.beginPath();
+      if (a.type === 'rect') ctx.rect(a.x, a.y, a.w, a.h);
+      else ctx.ellipse(a.x + a.w / 2, a.y + a.h / 2, a.w / 2, a.h / 2, 0, 0, Math.PI * 2);
+      if (a.fill) {
+        ctx.fillStyle = a.fill;
+        ctx.fill();
+      }
+      ctx.stroke();
+      break;
+    case 'line':
+    case 'freehand':
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      trace(a.points!);
+      ctx.stroke();
+      break;
+    case 'arrow': {
+      const head = arrowHead(a.points!, a.lineWidth);
+      trace([a.points![0], a.points![1], ...head.lineEnd]);
+      ctx.stroke();
+      trace(head.tri);
+      ctx.fill();
+      break;
+    }
+    case 'text': {
+      const size = a.fontSize ?? 12;
+      ctx.translate(a.x, a.y);
+      ctx.rotate(((a.angle ?? 0) * Math.PI) / 180);
+      ctx.font = `${size}px ${TEXT_FONT}`;
+      ctx.textBaseline = 'alphabetic';
+      (a.text ?? '').split('\n').forEach((line, i) => ctx.fillText(line, 0, (TEXT_ASCENT + TEXT_LINE * i) * size));
+      break;
+    }
+  }
+  ctx.restore();
+}
+
 // ─── PDFの組み立て ─────────────────────────────────────────────
 
-/** 墨消し用の画像化の解像度 */
+/** ページを画像にするときの解像度 */
 const RASTER_DPI = 200;
 
 /**
- * 墨消しのあるページを画像にして追加する。
- * 黒い四角を上に描くだけでは下の文字データが残ってコピーできてしまうため、ページごと画像に置き換える。
+ * ページを画像にして追加する。burned の書き込みは画像に焼き込む。
+ * 墨消しは、黒い四角を上に描くだけでは下の文字データが残ってコピーできてしまうので、
+ * 隠したものごとページ全体を1枚の画像に置き換える。
  */
-async function addRedactedPage(out: PDFDocument, file: File, ref: PageRef, redactions: Annotation[]): Promise<PDFPage> {
+async function addRasterPage(out: PDFDocument, file: File, ref: PageRef, burned: Annotation[]): Promise<PDFPage> {
   const size = pageSize(file, ref);
   const scale = Math.min(RASTER_DPI / 72, Math.sqrt(16e6 / (size.w * size.h)));
   const canvas = await renderPage(file, ref, scale).promise;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = 'black';
-  for (const r of redactions) ctx.fillRect(r.x * scale, r.y * scale, r.w * scale, r.h * scale);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  for (const a of burned) paintAnnotation(ctx, a);
   const jpeg = await new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('墨消しページの画像化に失敗しました'))), 'image/jpeg', 0.9));
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('ページを画像にできませんでした'))), 'image/jpeg', 0.9));
   const page = out.addPage([size.w, size.h]);
   page.drawImage(await out.embedJpg(await jpeg.arrayBuffer()), { x: 0, y: 0, width: size.w, height: size.h });
   return page;
 }
 
 interface BuildContext {
-  sources: Map<File, Promise<PDFDocument>>;
+  /** 元ファイルごとの読み込み結果。ページをそのままコピーできない元ファイルは null */
+  sources: Map<File, Promise<PDFDocument | null>>;
   warnings: string[];
 }
 
-function loadSource(file: File, ctx: BuildContext): Promise<PDFDocument> {
+function loadSource(file: File, ctx: BuildContext): Promise<PDFDocument | null> {
   let doc = ctx.sources.get(file);
   if (!doc) {
     doc = (async () => {
@@ -175,8 +246,10 @@ function loadSource(file: File, ctx: BuildContext): Promise<PDFDocument> {
       try {
         return await PDFDocument.load(bytes);
       } catch {
-        ctx.warnings.push(`「${file.name}」は暗号化されています。正しく出力されない場合があります。`);
-        return PDFDocument.load(bytes, { ignoreEncryption: true });
+        // 暗号化された（編集などが制限された）PDF は、ページをコピーすると中身が壊れて白紙になる。
+        // 代わりに、画面と同じ描画結果を画像にして出力する
+        ctx.warnings.push(`「${file.name}」は暗号化などでページをそのまま取り込めないため、各ページを画像に変換して出力しました。`);
+        return null;
       }
     })();
     ctx.sources.set(file, doc);
@@ -188,22 +261,23 @@ function loadSource(file: File, ctx: BuildContext): Promise<PDFDocument> {
 async function appendEntry(out: PDFDocument, entry: FileEntry, ctx: BuildContext): Promise<PDFPage[]> {
   const byPage = new Map<string, Annotation[]>();
   for (const a of entry.annotations) byPage.set(a.pageId, [...(byPage.get(a.pageId) ?? []), a]);
-  const isRedacted = (p: PageRef) => !!byPage.get(p.id)?.some((a) => a.type === 'redaction');
   const source = await loadSource(entry.file, ctx);
-  const copied = await out.copyPages(source, entry.pages.filter((p) => !isRedacted(p)).map((p) => p.src));
+  /** 画像にするページ: 墨消しのあるページと、コピーできない元ファイルの全ページ */
+  const isRaster = (p: PageRef) => !source || !!byPage.get(p.id)?.some((a) => a.type === 'redaction');
+  const copied = source ? await out.copyPages(source, entry.pages.filter((p) => !isRaster(p)).map((p) => p.src)) : [];
   const pages: PDFPage[] = [];
   for (const ref of entry.pages) {
     const annotations = byPage.get(ref.id) ?? [];
+    // 最後の墨消しまでは画像に焼き込む（墨消しで隠した書き込みを残さない）。それより後の書き込みは上に描く
+    const burned = annotations.findLastIndex((a) => a.type === 'redaction') + 1;
     let page: PDFPage;
-    if (isRedacted(ref)) {
-      page = await addRedactedPage(out, entry.file, ref, annotations.filter((a) => a.type === 'redaction'));
+    if (isRaster(ref)) {
+      page = await addRasterPage(out, entry.file, ref, annotations.slice(0, burned));
     } else {
       page = out.addPage(copied.shift()!);
       if (ref.rot) page.setRotation(degrees((page.getRotation().angle + ref.rot) % 360));
     }
-    for (const a of annotations) {
-      if (a.type !== 'redaction') await drawAnnotation(out, page, a);
-    }
+    for (const a of annotations.slice(burned)) await drawAnnotation(out, page, a);
     pages.push(page);
   }
   return pages;
@@ -296,7 +370,7 @@ const directoryPicker = (window as unknown as { showDirectoryPicker?: DirectoryP
 /** フォルダへ直接保存できるブラウザか（Chrome / Edge） */
 export const canSaveToFolder = !!directoryPicker;
 
-/** 選んだフォルダに全ファイルを書き出す。キャンセルされたら false */
+/** 選んだフォルダに全ファイルを書き出す。キャンセルされたら false。書き込めなかったら例外 */
 export async function saveToFolder(files: OutputFile[]): Promise<boolean> {
   let dir: FileSystemDirectoryHandle;
   try {
@@ -305,9 +379,13 @@ export async function saveToFolder(files: OutputFile[]): Promise<boolean> {
     return false;
   }
   for (const f of files) {
-    const writable = await (await dir.getFileHandle(f.name, { create: true })).createWritable();
-    await writable.write(pdfBlob(f.data));
-    await writable.close();
+    try {
+      const writable = await (await dir.getFileHandle(f.name, { create: true })).createWritable();
+      await writable.write(pdfBlob(f.data));
+      await writable.close();
+    } catch {
+      throw new Error(`「${f.name}」を保存できませんでした。同じ名前のファイルを開いている場合は閉じてから、もう一度お試しください。`);
+    }
   }
   return true;
 }

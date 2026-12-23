@@ -6,7 +6,7 @@ import type { OutputFile } from '../lib/output';
 type Phase =
   | { step: 'confirm' }
   | { step: 'running'; done: number; total: number }
-  | { step: 'done'; files: OutputFile[]; warnings: string[]; saved?: boolean };
+  | { step: 'done'; files: OutputFile[]; warnings: string[] };
 
 /** 出力するファイル名の確認 → 作成 → 保存 */
 export default function OutputDialog({ onClose }: { onClose: () => void }) {
@@ -14,11 +14,24 @@ export default function OutputDialog({ onClose }: { onClose: () => void }) {
   const settings = useStore((s) => s.settings);
   const plans = useMemo(() => planOutputs(entries, settings), [entries, settings]);
   const [phase, setPhase] = useState<Phase>({ step: 'confirm' });
+  /** まとめて保存した結果のお知らせ */
+  const [saved, setSaved] = useState<{ ok: boolean; text: string } | null>(null);
 
   const run = async () => {
     setPhase({ step: 'running', done: 0, total: plans.length });
     const result = await buildOutputs(plans, settings, (done, total) => setPhase({ step: 'running', done, total }));
     setPhase({ step: 'done', ...result });
+  };
+
+  /** まとめて保存する。action は成功時のお知らせ（なければ null）を返す */
+  const save = async (action: () => Promise<string | null>) => {
+    setSaved(null);
+    try {
+      const text = await action();
+      if (text) setSaved({ ok: true, text });
+    } catch (e) {
+      setSaved({ ok: false, text: e instanceof Error && e.message ? e.message : '保存できませんでした。' });
+    }
   };
 
   const names = phase.step === 'done' ? phase.files.map((f) => f.name) : plans.map((p) => p.name);
@@ -68,18 +81,24 @@ export default function OutputDialog({ onClose }: { onClose: () => void }) {
           )}
           {phase.step === 'done' && (
             <>
-              {phase.saved && <span className="mr-auto self-center text-xs text-green-700">フォルダに保存しました</span>}
+              {saved && (
+                <p className={`w-full text-xs ${saved.ok ? 'text-green-700' : 'text-red-700'}`} role="status">{saved.text}</p>
+              )}
               <button onClick={onClose} className="btn h-9 px-4 text-sm">閉じる</button>
               {canSaveToFolder && (
                 <button
-                  onClick={async () => setPhase({ ...phase, saved: await saveToFolder(phase.files) })}
+                  onClick={() => save(async () => ((await saveToFolder(phase.files)) ? 'フォルダに保存しました' : null))}
                   disabled={!phase.files.length}
                   className="btn h-9 px-4 text-sm"
                 >
                   フォルダを選んで保存
                 </button>
               )}
-              <button onClick={() => downloadZip(phase.files)} disabled={!phase.files.length} className="btn btn-primary h-9 px-4 text-sm">
+              <button
+                onClick={() => save(async () => { await downloadZip(phase.files); return null; })}
+                disabled={!phase.files.length}
+                className="btn btn-primary h-9 px-4 text-sm"
+              >
                 ZIPでまとめて保存
               </button>
             </>

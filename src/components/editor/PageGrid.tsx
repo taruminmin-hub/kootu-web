@@ -125,6 +125,8 @@ export default function PageGrid({ entry, thumbWidth, selected, onSelect, cuts, 
     }
   };
 
+  // 最後のページの後ろの切れ目は意味を持たない（並び替えや削除で最後に来た場合）
+  const hasCuts = pages.slice(0, -1).some((p) => cuts.has(p.id));
   let segment = 0;
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
@@ -139,7 +141,7 @@ export default function PageGrid({ entry, thumbWidth, selected, onSelect, cuts, 
                 index={i}
                 width={thumbWidth}
                 selected={selected.has(page.id)}
-                segment={cuts.size ? segment : null}
+                segment={hasCuts ? segment : null}
                 isLast={i === pages.length - 1}
                 cut={cuts.has(page.id)}
                 onClick={(e) => click(i, e)}
